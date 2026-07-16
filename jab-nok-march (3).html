@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>จับนก(มาร์ช) — Web AR Game</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&family=Kanit:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --pine: #16311f;
+    --pine-deep: #0d2015;
+    --moss: #4c8a5c;
+    --moss-light: #7fbb85;
+    --bark: #5c4326;
+    --bark-dark: #3c2c19;
+    --gold: #e8b23c;
+    --gold-light: #ffd873;
+    --cream: #f3ecd8;
+    --danger: #c4523a;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{
+    width:100%; height:100%; overflow:hidden;
+    background: var(--pine-deep);
+    font-family:'Kanit', sans-serif;
+    color: var(--cream);
+  }
+  #stage{
+    position:relative;
+    width:100vw; height:100vh;
+    overflow:hidden;
+  }
+  video{
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+    object-fit:cover;
+    transform:scaleX(-1); /* mirror */
+    filter: saturate(0.9) brightness(0.85) sepia(0.12) hue-rotate(60deg);
+  }
+  canvas#game{
+    position:absolute; top:0; left:0;
+    width:100%; height:100%;
+    z-index:2;
+  }
+  /* vignette + forest tint overlay */
+  #tint{
+    position:absolute; inset:0; z-index:1;
+    background:
+      radial-gradient(ellipse at center, rgba(13,32,21,0) 40%, rgba(13,32,21,0.55) 100%),
+      linear-gradient(180deg, rgba(22,49,31,0.35), rgba(13,32,21,0.15) 40%, rgba(13,32,21,0.5));
+    pointer-events:none;
+  }
+
+  /* ---- HUD ---- */
+  #hud{
+    position:absolute; top:0; left:0; width:100%;
+    z-index:5; display:flex; justify-content:space-between;
+    padding: 18px 22px; pointer-events:none;
+  }
+  .plank{
+    background: linear-gradient(180deg, var(--bark) 0%, var(--bark-dark) 100%);
+    border: 3px solid #2a1d0f;
+    border-radius: 10px;
+    padding: 8px 18px;
+    box-shadow: 0 6px 0 rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.08);
+    font-family:'Baloo 2', sans-serif;
+  }
+  .plank .label{
+    font-size:11px; letter-spacing:2px; color: var(--moss-light);
+    text-transform:uppercase; opacity:0.85;
+  }
+  .plank .value{
+    font-size:26px; font-weight:800; color: var(--gold-light);
+    text-shadow: 0 2px 0 rgba(0,0,0,0.4);
+  }
+  #timerPlank .value.warn{ color: var(--danger); }
+
+  /* ---- Overlays (start / end) ---- */
+  .overlay{
+    position:absolute; inset:0; z-index:10;
+    display:flex; align-items:center; justify-content:center;
+    background: radial-gradient(ellipse at center, rgba(22,49,31,0.75), rgba(8,18,12,0.94));
+    text-align:center;
+    animation: fadeIn 0.4s ease;
+  }
+  @keyframes fadeIn{ from{opacity:0} to{opacity:1} }
+  .card{
+    max-width: 480px; padding: 34px 36px;
+    background: linear-gradient(180deg, rgba(76,138,92,0.18), rgba(13,32,21,0.4));
+    border: 2px solid rgba(232,178,60,0.35);
+    border-radius: 18px;
+    backdrop-filter: blur(2px);
+  }
+  .card h1{
+    font-family:'Baloo 2', sans-serif;
+    font-size: 40px; font-weight:800;
+    color: var(--gold-light);
+    text-shadow: 0 3px 0 rgba(0,0,0,0.4);
+    margin-bottom: 6px;
+  }
+  .card p{ line-height:1.6; color: var(--cream); opacity:0.9; margin-bottom: 10px; font-size:15px;}
+  .card .rules{
+    text-align:left; font-size:14px; margin: 16px 0; line-height:1.9;
+    background: rgba(0,0,0,0.2); border-radius:10px; padding: 14px 18px;
+  }
+  .card .rules b{ color: var(--gold-light); }
+  button.leaf-btn{
+    margin-top: 14px;
+    font-family:'Baloo 2', sans-serif;
+    font-size: 20px; font-weight:700;
+    color: var(--pine-deep);
+    background: linear-gradient(180deg, var(--gold-light), var(--gold));
+    border: none; border-radius: 50px;
+    padding: 14px 38px;
+    cursor:pointer;
+    box-shadow: 0 5px 0 #a97a1f, 0 8px 18px rgba(0,0,0,0.35);
+    transition: transform 0.08s ease;
+  }
+  button.leaf-btn:active{ transform: translateY(4px); box-shadow: 0 1px 0 #a97a1f;}
+  #resultTitle{ font-size:34px; }
+  #resultTitle.success{ color:#8ee08a; }
+  #resultTitle.fail{ color: var(--danger); }
+  #statusMsg{
+    position:absolute; left:0; right:0; bottom:10px; z-index:20;
+    text-align:center; font-size:13px; color:#f0c9a0; min-height:18px;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.8); pointer-events:none;
+  }
+
+  #camPermHint{ font-size:12px; opacity:0.7; margin-top:4px; }
+
+  /* floating score popups */
+  .popup{
+    position:absolute; z-index:6; pointer-events:none;
+    font-family:'Baloo 2', sans-serif; font-weight:800; font-size:26px;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+    animation: floatUp 0.9s ease-out forwards;
+  }
+  @keyframes floatUp{
+    0%{ transform: translateY(0) scale(0.8); opacity:1; }
+    100%{ transform: translateY(-70px) scale(1.2); opacity:0; }
+  }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="cam" autoplay playsinline muted></video>
+  <canvas id="game"></canvas>
+  <div id="tint"></div>
+
+  <div id="hud" style="display:none;">
+    <div class="plank">
+      <div class="label">คะแนน</div>
+      <div class="value" id="scoreVal">0</div>
+    </div>
+    <div class="plank" id="timerPlank">
+      <div class="label">เวลา</div>
+      <div class="value" id="timerVal">30</div>
+    </div>
+  </div>
+
+  <div class="overlay" id="startOverlay">
+    <div class="card">
+      <h1>🦜 จับนก(มาร์ช)</h1>
+      <p>เลื่อนมือไปยังนกที่ร่วงลงมาในป่า แล้ว <b>กำมือ (✊)</b> เพื่อจับ ก่อนเวลาจะหมด!</p>
+      <div class="rules">
+        🐦 จับนกธรรมดา <b>+10 คะแนน</b><br>
+        🌟 จับนกทอง <b>+20 คะแนน</b><br>
+        💩 จับขี้นก <b>-5 คะแนน</b><br>
+        🕊️ ปล่อยนกร่วงหลุดมือ <b>-5 คะแนน</b><br>
+        เป้าหมาย: จับนกให้ได้อย่างน้อย <b>5 ตัว</b> ภายใน <b>30 วินาที</b>
+      </div>
+      <div id="camPickerWrap" style="margin: 10px 0 4px;">
+        <label for="camSelect" style="font-size:12px; opacity:0.85; display:block; margin-bottom:6px;">เลือกกล้อง (เช่น Iriun Webcam)</label>
+        <select id="camSelect" style="width:100%; padding:8px 10px; border-radius:8px; border:2px solid rgba(232,178,60,0.4); background:#0d2015; color:#f3ecd8; font-family:'Kanit',sans-serif; font-size:14px;">
+          <option value="">กำลังค้นหากล้อง... (กดปุ่มด้านล่างเพื่ออนุญาตกล้องก่อน)</option>
+        </select>
+      </div>
+      <button class="leaf-btn" id="startBtn">เริ่มเกม</button>
+      <div id="camPermHint">ต้องอนุญาตให้ใช้กล้องเพื่อเล่นเกม — ถ้าใช้ Iriun Webcam ให้เปิดแอป Iriun บนมือถือ/พีซีก่อน แล้วเลือกชื่อ "Iriun Webcam" ในรายการด้านบน</div>
+    </div>
+  </div>
+
+  <div class="overlay" id="endOverlay" style="display:none;">
+    <div class="card">
+      <h1 id="resultTitle">-</h1>
+      <p id="resultSub"></p>
+      <p>คะแนนรวม: <b id="finalScore">0</b> | จับนกได้ <b id="finalBirds">0</b> ตัว</p>
+      <button class="leaf-btn" id="retryBtn">เล่นอีกครั้ง</button>
+    </div>
+  </div>
+
+  <div id="statusMsg"></div>
+</div>
+
+<!-- MediaPipe Hands -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+(function(){
+  const video = document.getElementById('cam');
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const hud = document.getElementById('hud');
+  const startOverlay = document.getElementById('startOverlay');
+  const endOverlay = document.getElementById('endOverlay');
+  const startBtn = document.getElementById('startBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  const scoreVal = document.getElementById('scoreVal');
+  const timerVal = document.getElementById('timerVal');
+  const timerPlank = document.getElementById('timerPlank').querySelector('.value');
+  const statusMsg = document.getElementById('statusMsg');
+
+  let W = 0, H = 0;
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------------- Game state ----------------
+  let running = false;
+  let score = 0;
+  let birdsCaught = 0;
+  let timeLeft = 30;
+  let items = [];
+  let leaves = [];
+  let palmPoints = []; // supports two hands
+  let lastSpawn = 0;
+  let spawnGap = 850;
+  let elapsedSinceStart = 0;
+  let countdownTimerId = null;
+  let rafId = null;
+
+  const CATCH_RADIUS = 70;
+
+  function resetGame(){
+    score = 0; birdsCaught = 0; timeLeft = 30; items = [];
+    scoreVal.textContent = '0';
+    timerVal.textContent = '30';
+    timerPlank.classList.remove('warn');
+  }
+
+  function spawnItem(){
+    const roll = Math.random();
+    let type = 'bird';
+    if(roll < 0.12) type = 'gold';
+    else if(roll < 0.32) type = 'poop';
+
+    let size;
+    if(type === 'poop') size = 100 + Math.random() * 16;      // biggest — bigger than any bird
+    else if(type === 'gold') size = 78 + Math.random() * 8;
+    else size = 72 + Math.random() * 10;
+
+    items.push({
+      type,
+      x: 70 + Math.random() * (W - 140),
+      y: -80,
+      vy: 2.0 + Math.random() * 1.6 + (type === 'gold' ? 0.6 : 0),
+      vx: (Math.random() - 0.5) * 1.4,
+      size,
+      wobble: Math.random() * Math.PI * 2,
+      wobbleSpeed: 0.18 + Math.random() * 0.1, // wingbeat speed
+      caught: false,
+      dead: false,
+      spin: 0
+    });
+  }
+
+  function spawnLeaf(){
+    leaves.push({
+      x: Math.random() * W,
+      y: -20,
+      vy: 0.4 + Math.random()*0.6,
+      vx: (Math.random()-0.5)*0.6,
+      size: 10 + Math.random()*14,
+      rot: Math.random()*Math.PI*2,
+      rotSpeed: (Math.random()-0.5)*0.03,
+      alpha: 0.35 + Math.random()*0.3
+    });
+  }
+
+  function popup(text, x, y, color){
+    const el = document.createElement('div');
+    el.className = 'popup';
+    el.textContent = text;
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    el.style.color = color;
+    document.getElementById('stage').appendChild(el);
+    setTimeout(()=> el.remove(), 950);
+  }
+
+  function addScore(delta, x, y){
+    score += delta;
+    if(score < 0) score = 0;
+    scoreVal.textContent = score;
+    popup((delta > 0 ? '+' : '') + delta, x, y, delta >= 0 ? '#8ee08a' : '#ff8a7a');
+  }
+
+  // ---------------- Drawing ----------------
+  function drawBird(item){
+    const {x, y, size, type} = item;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(item.bank || 0);
+
+    // wingbeat cycle: 0 = wings fully up, 1 = wings fully down
+    const flapCycle = (Math.sin(item.wobble * 3) + 1) / 2;
+    const wingLift = flapCycle; // 0..1
+
+    const bodyColor   = type === 'gold' ? '#f7cf4a' : '#3d6b47';
+    const bodyShade    = type === 'gold' ? '#d99a1f' : '#264a30';
+    const bellyColor  = type === 'gold' ? '#fff2b0' : '#e9f2e3';
+    const wingColor   = type === 'gold' ? '#e6b930' : '#31573b';
+    const wingDark    = type === 'gold' ? '#c98f1c' : '#1c3823';
+    const beakColor   = '#e8a23c';
+
+    // soft ground shadow (helps size read as "closer/bigger")
+    ctx.save();
+    ctx.globalAlpha = 0.18;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(0, size*0.55, size*0.4, size*0.1, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // tail feathers (behind body)
+    ctx.fillStyle = wingDark;
+    ctx.beginPath();
+    ctx.moveTo(-size*0.34, 0);
+    ctx.lineTo(-size*0.62, -size*0.14 - wingLift*size*0.06);
+    ctx.lineTo(-size*0.6, 0);
+    ctx.lineTo(-size*0.62, size*0.14 + wingLift*size*0.03);
+    ctx.closePath();
+    ctx.fill();
+
+    // far wing (slightly behind, darker, offset) — flaps opposite phase feel via same cycle, smaller
+    ctx.save();
+    ctx.translate(-size*0.02, -size*0.02);
+    ctx.rotate(-0.5 + wingLift * 0.9);
+    ctx.fillStyle = wingDark;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, size*0.34, size*0.13, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // body (teardrop-ish via ellipse + head merge)
+    const bodyGrad = ctx.createLinearGradient(0, -size*0.3, 0, size*0.3);
+    bodyGrad.addColorStop(0, bodyColor);
+    bodyGrad.addColorStop(1, bodyShade);
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, size*0.44, size*0.33, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // belly
+    ctx.fillStyle = bellyColor;
+    ctx.beginPath();
+    ctx.ellipse(size*0.08, size*0.1, size*0.24, size*0.17, 0, 0, Math.PI*2);
+    ctx.fill();
+
+    // near wing (in front, main flapping wing)
+    ctx.save();
+    ctx.translate(-size*0.02, -size*0.02);
+    ctx.rotate(-0.6 + wingLift * 1.1);
+    const wingGrad = ctx.createLinearGradient(-size*0.3, 0, size*0.1, 0);
+    wingGrad.addColorStop(0, wingDark);
+    wingGrad.addColorStop(1, wingColor);
+    ctx.fillStyle = wingGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-size*0.5, -size*0.32 + wingLift*size*0.12, -size*0.56, size*0.06);
+    ctx.quadraticCurveTo(-size*0.3, size*0.14, 0, size*0.04);
+    ctx.closePath();
+    ctx.fill();
+    // wing feather lines
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.lineWidth = Math.max(1, size*0.015);
+    for(let i=1;i<=3;i++){
+      ctx.beginPath();
+      ctx.moveTo(-size*0.1*i*0.9, size*0.02);
+      ctx.lineTo(-size*0.5*(i/3), -size*0.2 + wingLift*size*0.1);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // head
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.arc(size*0.38, -size*0.1, size*0.23, 0, Math.PI*2);
+    ctx.fill();
+    // head shading crescent
+    ctx.fillStyle = bodyShade;
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath();
+    ctx.arc(size*0.34, -size*0.02, size*0.2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    // beak
+    ctx.fillStyle = beakColor;
+    ctx.beginPath();
+    ctx.moveTo(size*0.57, -size*0.11);
+    ctx.lineTo(size*0.78, -size*0.03);
+    ctx.lineTo(size*0.57, size*0.04);
+    ctx.closePath();
+    ctx.fill();
+
+    // eye with tiny highlight
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath();
+    ctx.arc(size*0.44, -size*0.16, size*0.05, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(size*0.46, -size*0.18, size*0.017, 0, Math.PI*2);
+    ctx.fill();
+
+    if(type === 'gold'){
+      ctx.strokeStyle = 'rgba(255,240,180,0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0,0, size*0.68, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = '#fff6c9';
+      ctx.beginPath();
+      ctx.arc(0,0, size*0.75, 0, Math.PI*2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function drawPoop(item){
+    const {x,y,size} = item;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(Math.sin(item.wobble*0.3)*0.08);
+
+    // soft shadow to sell the bigger size
+    ctx.save();
+    ctx.globalAlpha = 0.2;
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.ellipse(0, size*0.5, size*0.42, size*0.11, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+
+    // stacked swirl blobs (bigger, chunkier than before)
+    const poopGrad = ctx.createLinearGradient(0, -size*0.4, 0, size*0.35);
+    poopGrad.addColorStop(0, '#8a6a3a');
+    poopGrad.addColorStop(1, '#5c4322');
+    ctx.fillStyle = poopGrad;
+    for(let i=0;i<4;i++){
+      const s = size * (0.62 - i*0.12);
+      ctx.beginPath();
+      ctx.ellipse(Math.sin(i*1.3)*size*0.04, size*0.22 - i*size*0.185, s*0.55, s*0.4, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    // glossy highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.beginPath();
+    ctx.ellipse(-size*0.12, -size*0.18, size*0.14, size*0.08, -0.3, 0, Math.PI*2);
+    ctx.fill();
+
+    // drip stink lines
+    ctx.strokeStyle = 'rgba(140,110,60,0.5)';
+    ctx.lineWidth = size*0.015;
+    for(let i=0;i<2;i++){
+      ctx.beginPath();
+      ctx.moveTo(-size*0.18 + i*size*0.4, -size*0.45);
+      ctx.quadraticCurveTo(-size*0.22 + i*size*0.4, -size*0.6, -size*0.16 + i*size*0.4, -size*0.72);
+      ctx.stroke();
+    }
+
+    // little splat flies for extra "gross but big" character
+    ctx.fillStyle = '#2b2b2b';
+    ctx.beginPath();
+    ctx.arc(-size*0.28, -size*0.3, size*0.025, 0, Math.PI*2);
+    ctx.arc(size*0.22, -size*0.4, size*0.02, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawLeaf(l){
+    ctx.save();
+    ctx.globalAlpha = l.alpha;
+    ctx.translate(l.x, l.y);
+    ctx.rotate(l.rot);
+    ctx.fillStyle = '#5f9a63';
+    ctx.beginPath();
+    ctx.ellipse(0,0, l.size*0.5, l.size*0.25, 0, 0, Math.PI*2);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function drawPalm(p){
+    ctx.save();
+    if(p.isFist){
+      // closed fist — solid glowing "grab" indicator
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, CATCH_RADIUS, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(232,178,60,0.28)';
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(255,220,120,0.95)';
+      ctx.stroke();
+      ctx.font = `${Math.round(CATCH_RADIUS*0.6)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('✊', p.x, p.y + 2);
+    } else {
+      // open hand — hollow dashed hint, not yet catching
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, CATCH_RADIUS, 0, Math.PI*2);
+      ctx.strokeStyle = 'rgba(232,178,60,0.6)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6,6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  // ---------------- Game loop ----------------
+  function gameLoop(ts){
+    if(!running) return;
+    ctx.clearRect(0,0,W,H);
+
+    // leaves ambient
+    if(Math.random() < 0.02) spawnLeaf();
+    leaves.forEach(l=>{
+      l.y += l.vy; l.x += l.vx; l.rot += l.rotSpeed;
+      drawLeaf(l);
+    });
+    leaves = leaves.filter(l=> l.y < H + 30);
+
+    // spawn items
+    if(!lastSpawn) lastSpawn = ts;
+    if(ts - lastSpawn > spawnGap){
+      spawnItem();
+      lastSpawn = ts;
+      spawnGap = 700 + Math.random()*500;
+    }
+
+    // update + draw items
+    for(const item of items){
+      if(item.dead) continue;
+      item.y += item.vy;
+      item.wobble += item.wobbleSpeed;
+      // gentle side-to-side drifting flight path, banking into the turn
+      item.x += item.vx + Math.sin(item.wobble * 0.5) * 1.1;
+      item.bank = Math.sin(item.wobble * 0.5) * 0.35 + item.vx * 0.15;
+      if(item.x < item.size*0.4) { item.vx = Math.abs(item.vx); }
+      if(item.x > W - item.size*0.4) { item.vx = -Math.abs(item.vx); }
+
+      if(!item.caught){
+        if(item.type === 'poop') drawPoop(item);
+        else drawBird(item);
+      }
+
+      // collision check against palms — only a CLOSED FIST catches the item
+      if(!item.caught){
+        for(const p of palmPoints){
+          if(!p.isFist) continue;
+          const dx = item.x - p.x, dy = item.y - p.y;
+          if(Math.sqrt(dx*dx+dy*dy) < CATCH_RADIUS){
+            item.caught = true;
+            item.dead = true;
+            if(item.type === 'poop'){
+              addScore(-5, item.x, item.y);
+            } else if(item.type === 'gold'){
+              addScore(20, item.x, item.y);
+              birdsCaught++;
+            } else {
+              addScore(10, item.x, item.y);
+              birdsCaught++;
+            }
+            break;
+          }
+        }
+      }
+
+      // missed (fell past bottom)
+      if(!item.dead && item.y - item.size > H){
+        item.dead = true;
+        if(item.type !== 'poop'){
+          addScore(-5, item.x, H - 80);
+        }
+      }
+    }
+    items = items.filter(it => !it.dead);
+
+    // draw palm indicators
+    palmPoints.forEach(drawPalm);
+
+    const fistCount = palmPoints.filter(p => p.isFist).length;
+    statusMsg.textContent = handDetected
+      ? `พบมือ ${palmPoints.length} ข้าง (กำมือ ${fistCount} ข้าง) — วิดีโอ: ${video.videoWidth}x${video.videoHeight}`
+      : `ไม่พบมือ — ลองยกมือให้ชัดในกล้อง (วิดีโอ: ${video.videoWidth}x${video.videoHeight})`;
+
+    rafId = requestAnimationFrame(gameLoop);
+  }
+
+  // ---------------- Timer ----------------
+  function startTimer(){
+    countdownTimerId = setInterval(()=>{
+      timeLeft--;
+      timerVal.textContent = Math.max(timeLeft,0);
+      if(timeLeft <= 10) timerPlank.classList.add('warn');
+      if(timeLeft <= 0){
+        endGame();
+      }
+    }, 1000);
+  }
+
+  function endGame(){
+    running = false;
+    clearInterval(countdownTimerId);
+    cancelAnimationFrame(rafId);
+
+    const success = birdsCaught >= 5;
+    document.getElementById('resultTitle').textContent = success
+      ? 'คุณจับ March ได้สำเร็จ! 🎉'
+      : 'March ได้บินหนีคุณไปแล้ว...';
+    document.getElementById('resultTitle').className = success ? 'success' : 'fail';
+    document.getElementById('resultSub').textContent = success
+      ? 'เก่งมาก! คุณคือนักล่านกแห่งป่าเขียว'
+      : 'ลองอีกครั้ง เลื่อนฝ่ามือให้ไวขึ้น!';
+    document.getElementById('finalScore').textContent = score;
+    document.getElementById('finalBirds').textContent = birdsCaught;
+
+    hud.style.display = 'none';
+    endOverlay.style.display = 'flex';
+  }
+
+  // ---------------- MediaPipe Hands ----------------
+  let handsReady = false;
+  let hands;
+
+  // Maps a normalized (0..1) landmark coordinate from the RAW camera frame
+  // into on-screen canvas pixels, accounting for the fact the video element
+  // uses object-fit:cover (so the visible video is a cropped subset of the
+  // raw frame whenever the camera's aspect ratio doesn't match the window's —
+  // very common with phone cameras like Iriun Webcam).
+  function mapVideoPointToScreen(nx, ny){
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if(!vw || !vh){
+      return { x: (1 - nx) * W, y: ny * H };
+    }
+    const videoAspect = vw / vh;
+    const canvasAspect = W / H;
+    let sx, sy, sWidth, sHeight;
+    if(videoAspect > canvasAspect){
+      sHeight = vh;
+      sWidth = vh * canvasAspect;
+      sx = (vw - sWidth) / 2;
+      sy = 0;
+    } else {
+      sWidth = vw;
+      sHeight = vw / canvasAspect;
+      sx = 0;
+      sy = (vh - sHeight) / 2;
+    }
+    const px = nx * vw;
+    const py = ny * vh;
+    const cxNorm = (px - sx) / sWidth;
+    const cyNorm = (py - sy) / sHeight;
+    // mirror horizontally last, to match the mirrored (scaleX(-1)) display
+    return { x: (1 - cxNorm) * W, y: cyNorm * H };
+  }
+
+  let handDetected = false;
+
+  // Heuristic: a fist is "closed" when the fingertips are pulled in close to
+  // the wrist relative to their knuckles (MCP joints) — i.e. fingers curled.
+  function isFistClosed(lm){
+    const wrist = lm[0];
+    const tips = [8, 12, 16, 20];
+    const mcps = [5, 9, 13, 17];
+    const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    let curled = 0;
+    for(let i = 0; i < tips.length; i++){
+      const dTip = dist2(lm[tips[i]], wrist);
+      const dMcp = dist2(lm[mcps[i]], wrist);
+      if(dTip < dMcp * 1.15) curled++;
+    }
+    return curled >= 3;
+  }
+
+  function onResults(results){
+    palmPoints = [];
+    handDetected = !!(results.multiHandLandmarks && results.multiHandLandmarks.length);
+    if(results.multiHandLandmarks){
+      for(const lm of results.multiHandLandmarks){
+        // Use average of wrist(0) and middle-finger MCP(9) as palm center
+        const wrist = lm[0], mid = lm[9];
+        const nx = (wrist.x + mid.x) / 2;
+        const ny = (wrist.y + mid.y) / 2;
+        const pt = mapVideoPointToScreen(nx, ny);
+        pt.isFist = isFistClosed(lm);
+        palmPoints.push(pt);
+      }
+    }
+  }
+
+  async function initHands(){
+    hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.4
+    });
+    hands.onResults(onResults);
+  }
+
+  const camSelect = document.getElementById('camSelect');
+  let activeStream = null;
+  let camLoopRunning = false;
+
+  // Populate the dropdown with available video input devices.
+  // Auto-picks anything with "iriun" in its label if present.
+  async function refreshCameraList(preferIriun){
+    try{
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d => d.kind === 'videoinput');
+      camSelect.innerHTML = '';
+      if(cams.length === 0){
+        camSelect.innerHTML = '<option value="">ไม่พบกล้อง</option>';
+        return;
+      }
+      cams.forEach((d, i) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `กล้อง ${i + 1}`;
+        camSelect.appendChild(opt);
+      });
+      if(preferIriun){
+        const iriun = cams.find(d => /iriun/i.test(d.label));
+        if(iriun) camSelect.value = iriun.deviceId;
+      }
+    } catch(err){
+      console.error('enumerateDevices failed', err);
+    }
+  }
+
+  // Ask for camera permission once up front so device labels (like
+  // "Iriun Webcam") become visible in the dropdown before the user presses Start.
+  async function primeCameraPermission(){
+    try{
+      const tempStream = await navigator.mediaDevices.getUserMedia({video: true});
+      tempStream.getTracks().forEach(t => t.stop());
+    } catch(err){
+      // Permission denied or no camera — list will just show generic/no entries.
+      console.warn('camera priming failed', err);
+    }
+    await refreshCameraList(true);
+  }
+  primeCameraPermission();
+  camSelect.addEventListener('focus', () => refreshCameraList(false));
+
+  async function startCamera(){
+    const deviceId = camSelect.value;
+    const videoConstraints = deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 960 }, height: { ideal: 720 } }
+      : { width: { ideal: 960 }, height: { ideal: 720 } };
+
+    if(activeStream){
+      activeStream.getTracks().forEach(t => t.stop());
+    }
+    activeStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints });
+    video.srcObject = activeStream;
+    await new Promise((resolve) => {
+      video.onloadedmetadata = () => { video.play(); resolve(); };
+    });
+
+    camLoopRunning = true;
+    const frameLoop = async () => {
+      if(!camLoopRunning) return;
+      await hands.send({ image: video });
+      requestAnimationFrame(frameLoop);
+    };
+    frameLoop();
+  }
+
+  function stopCamera(){
+    camLoopRunning = false;
+    if(activeStream){
+      activeStream.getTracks().forEach(t => t.stop());
+      activeStream = null;
+    }
+  }
+
+  // ---------------- Flow ----------------
+  startBtn.addEventListener('click', async () => {
+    statusMsg.textContent = 'กำลังเปิดกล้อง...';
+    try{
+      await initHands();
+      await refreshCameraList(true);
+      await startCamera();
+      statusMsg.textContent = '';
+    } catch(err){
+      statusMsg.textContent = 'ไม่สามารถเข้าถึงกล้องได้ กรุณาอนุญาตการใช้กล้องแล้วลองใหม่ หรือเลือกกล้องอื่นในรายการ';
+      console.error(err);
+      return;
+    }
+    startOverlay.style.display = 'none';
+    hud.style.display = 'flex';
+    resetGame();
+    running = true;
+    lastSpawn = 0;
+    startTimer();
+    rafId = requestAnimationFrame(gameLoop);
+  });
+
+  retryBtn.addEventListener('click', () => {
+    endOverlay.style.display = 'none';
+    hud.style.display = 'flex';
+    resetGame();
+    running = true;
+    lastSpawn = 0;
+    startTimer();
+    rafId = requestAnimationFrame(gameLoop);
+  });
+
+})();
+</script>
+</body>
+</html>
